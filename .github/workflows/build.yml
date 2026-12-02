@@ -12,10 +12,10 @@ jobs:
       - name: Ambil Kode Repositori
         uses: actions/checkout@v4
 
-      - name: Siapkan Java 17
+      - name: Siapkan Java 21
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
 
       - name: Siapkan Flutter SDK
