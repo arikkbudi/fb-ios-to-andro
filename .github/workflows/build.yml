@@ -1,0 +1,41 @@
+name: Build APK Otomatis
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ambil Kode Repositori
+        uses: actions/checkout@v4
+
+      - name: Siapkan Java 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Siapkan Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+
+      - name: Buat Struktur Android & Pasang Package
+        run: |
+          cp lib/main.dart /tmp/main.dart
+          flutter create . --project-name fb_ios_hybrid
+          cp /tmp/main.dart lib/main.dart
+          flutter pub add webview_flutter
+          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
+
+      - name: Kompilasi APK Release
+        run: flutter build apk --release
+
+      - name: Simpan Hasil APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: facebook-ios-hybrid-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
