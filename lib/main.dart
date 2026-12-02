@@ -1,8 +1,15 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 void main() {
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.white,
+      statusBarIconBrightness: Brightness.dark,
+    ),
+  );
   runApp(const FacebookIosHybridApp());
 }
 
@@ -13,11 +20,11 @@ class FacebookIosHybridApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return const CupertinoApp(
       debugShowCheckedModeBanner: false,
-      title: 'Facebook iOS',
+      title: 'Facebook',
       theme: CupertinoThemeData(
         brightness: Brightness.light,
-        primaryColor: Color(0xFF007AFF), // Warna biru khas iOS
-        scaffoldBackgroundColor: Color(0xFFF2F2F7),
+        primaryColor: Color(0xFF1877F2),
+        scaffoldBackgroundColor: Colors.white,
       ),
       home: HybridHomeScreen(),
     );
@@ -34,9 +41,8 @@ class HybridHomeScreen extends StatefulWidget {
 class _HybridHomeScreenState extends State<HybridHomeScreen> {
   late final WebViewController _controller;
   int _selectedIndex = 0;
-  bool _isLoading = true;
+  double _loadingProgress = 0;
 
-  // Daftar URL untuk masing-masing tab di Bottom Bar iOS
   final List<String> _tabUrls = [
     'https://m.facebook.com/',
     'https://m.facebook.com/friends/',
@@ -45,26 +51,52 @@ class _HybridHomeScreenState extends State<HybridHomeScreen> {
     'https://m.facebook.com/bookmarks/',
   ];
 
-  // CSS khusus untuk menyembunyikan header tab web bawaan dan membulatkan kartu ala iOS
-  final String _iosCustomCss = """
+  // Skrip CSS & JS yang sudah diperbaiki:
+  // 1. Tidak merusak font ikon Facebook (menghilangkan kotak [X])
+  // 2. Menghapus bilah tab atas web yang ganda
+  // 3. Menghapus banner biru "Buka aplikasi" di bawah
+  final String _iosCleanupScript = """
     (function() {
-      var style = document.createElement('style');
-      style.innerHTML = `
-        * {
-          font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif !important;
+      if (!document.getElementById('ios-hybrid-style')) {
+        var style = document.createElement('style');
+        style.id = 'ios-hybrid-style';
+        style.innerHTML = `
+          body {
+            background-color: #F2F2F7 !important;
+            -webkit-tap-highlight-color: transparent;
+          }
+          /* Sembunyikan tab bar atas bawaan web agar tidak ganda dengan tab bar bawah iOS */
+          div[role="tablist"],
+          div[data-sigil="nav-bar"] {
+            display: none !important;
+          }
+          /* Sembunyikan promo banner instal aplikasi */
+          div[data-sigil="m-promo-banner"],
+          #m_login_upsell,
+          div[style*="position: fixed"][style*="bottom: 0"] {
+            display: none !important;
+          }
+        `;
+        document.head.appendChild(style);
+      }
+
+      // Hapus tombol/banner "Buka aplikasi" secara dinamis saat halaman digulir
+      function removeAppBanners() {
+        var elements = document.querySelectorAll('a, div, button, span');
+        for (var i = 0; i < elements.length; i++) {
+          var el = elements[i];
+          if (el.innerText && el.innerText.trim() === 'Buka aplikasi') {
+            var container = el.closest('div[style*="fixed"], div[data-sigil], div');
+            if (container && container.offsetHeight < 120) {
+              container.style.display = 'none';
+            }
+          }
         }
-        /* Menyembunyikan bilah navigasi atas web agar digantikan tab bar iOS */
-        div[role="tablist"] {
-          display: none !important;
-        }
-        /* Membuat sudut kartu postingan lebih membulat khas iOS */
-        article, div[data-tracking-duration-id] {
-          border-radius: 14px !important;
-          margin: 8px 10px !important;
-          overflow: hidden !important;
-        }
-      `;
-      document.head.appendChild(style);
+      }
+
+      removeAppBanners();
+      var observer = new MutationObserver(removeAppBanners);
+      observer.observe(document.body, { childList: true, subtree: true });
     })();
   """;
 
@@ -73,20 +105,20 @@ class _HybridHomeScreenState extends State<HybridHomeScreen> {
     super.initState();
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      // Menyamar sebagai Safari di iPhone agar Facebook memuat layout versi iOS
+      ..setBackgroundColor(const Color(0xFFF2F2F7))
       ..setUserAgent(
-        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) '
-        'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) '
+        'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
       )
       ..setNavigationDelegate(
         NavigationDelegate(
-          onPageStarted: (_) {
-            setState(() => _isLoading = true);
+          onProgress: (progress) {
+            setState(() {
+              _loadingProgress = progress / 100.0;
+            });
           },
           onPageFinished: (_) {
-            // Suntikkan CSS iOS setiap kali halaman selesai dimuat
-            _controller.runJavaScript(_iosCustomCss);
-            setState(() => _isLoading = false);
+            _controller.runJavaScript(_iosCleanupScript);
           },
         ),
       )
@@ -94,6 +126,11 @@ class _HybridHomeScreenState extends State<HybridHomeScreen> {
   }
 
   void _onTabTapped(int index) {
+    if (_selectedIndex == index) {
+      // Jika tab yang sama diketuk lagi, muat ulang halaman
+      _controller.reload();
+      return;
+    }
     setState(() {
       _selectedIndex = index;
     });
@@ -111,29 +148,22 @@ class _HybridHomeScreenState extends State<HybridHomeScreen> {
         }
       },
       child: CupertinoPageScaffold(
-        navigationBar: CupertinoNavigationBar(
-          middle: const Text(
-            'facebook',
-            style: TextStyle(
-              color: Color(0xFF1877F2),
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.8,
-            ),
-          ),
-          trailing: _isLoading
-              ? const CupertinoActivityIndicator(radius: 9)
-              : GestureDetector(
-                  onTap: () => _controller.reload(),
-                  child: const Icon(CupertinoIcons.refresh, size: 20),
-                ),
-          backgroundColor: CupertinoColors.systemBackground.withValues(alpha: 0.9),
-        ),
+        backgroundColor: Colors.white,
         child: SafeArea(
           bottom: false,
           child: Column(
             children: [
-              // Area WebView Facebook
+              // Garis indikator loading tipis khas iOS di bagian paling atas
+              if (_loadingProgress < 1.0)
+                LinearProgressIndicator(
+                  value: _loadingProgress,
+                  minHeight: 2,
+                  backgroundColor: Colors.transparent,
+                  valueColor: const AlwaysStoppedAnimation<Color>(
+                    Color(0xFF1877F2),
+                  ),
+                ),
+              // Area utama Facebook tanpa header ganda
               Expanded(
                 child: WebViewWidget(controller: _controller),
               ),
@@ -143,7 +173,13 @@ class _HybridHomeScreenState extends State<HybridHomeScreen> {
                 onTap: _onTabTapped,
                 activeColor: const Color(0xFF1877F2),
                 inactiveColor: CupertinoColors.systemGrey,
-                backgroundColor: CupertinoColors.systemBackground.withValues(alpha: 0.92),
+                backgroundColor: CupertinoColors.systemBackground.withValues(alpha: 0.95),
+                border: const Border(
+                  top: BorderSide(
+                    color: Color(0xFFD1D1D6),
+                    width: 0.4,
+                  ),
+                ),
                 items: const [
                   BottomNavigationBarItem(
                     icon: Icon(CupertinoIcons.house),
